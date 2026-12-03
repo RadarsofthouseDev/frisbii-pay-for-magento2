@@ -4,6 +4,7 @@ namespace Radarsofthouse\Reepay\Controller\Adminhtml\System\Config;
 
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
+use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
 use Magento\Store\Model\StoreManagerInterface;
@@ -11,7 +12,7 @@ use Radarsofthouse\Reepay\Helper\Logger;
 use Radarsofthouse\Reepay\Helper\Webhook as WebhookHelper;
 use Radarsofthouse\Reepay\Helper\Data as DataHelper;
 
-class Webhook extends Action
+class Webhook extends Action implements HttpPostActionInterface
 {
     const ADMIN_RESOURCE = 'Radarsofthouse_Reepay::config';
 

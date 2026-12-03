@@ -1,4 +1,7 @@
 # Changelog
+## Version 1.2.74 on 3 December 2026
+- Payment improvements
+
 ## Version 1.2.73 on 17 November 2026
 - Payment improvements
 

@@ -136,7 +136,7 @@ class Invoice extends AbstractHelper
      */
     public static function isValidIdentifier($value)
     {
-        return is_string($value) && preg_match('/^[A-Za-z0-9_-]+$/', $value) === 1;
+        return is_string($value) && preg_match('/^[A-Za-z0-9_-]+$/D', $value) === 1;
     }
 
     /**

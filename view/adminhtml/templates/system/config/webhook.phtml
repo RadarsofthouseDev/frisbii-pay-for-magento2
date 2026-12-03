@@ -6,8 +6,11 @@
         jQuery('#webhook_button').click(function() {
             jQuery.ajax({
                 url: '<?= $escaper->escapeUrl($block->getAjaxUrl()) ?>',
-                type: 'GET',
+                type: 'POST',
                 dataType: 'json',
+                data: {
+                    form_key: jQuery('input[name="form_key"]').first().val()
+                },
                 beforeSend: function() {
                     webhookSpan.find('.updated').hide();
                     webhookSpan.find('.processing').show();

@@ -57,25 +57,7 @@ $priceCurrency = $block->getPriceCurrency();
                 });
 
                 rp.addEventHandler(ReepayLib.Event.Error, function(data) {
-                    data._isAjax = 1;
-                    fetch('<?= $escaper->escapeUrl($block->getErrorUrl()); ?>', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                'X-Requested-With': 'XMLHttpRequest'
-                            },
-                            body: new URLSearchParams(data)
-                        })
-                        .then(response => response.json())
-                        .then(data => {
-                            if (data.status === 'success') {
-                                window.location = data.redirect_url;
-                            }
-                        })
-                        .catch(err => {
-                            console.log('Ajax error');
-                            console.log(err);
-                        });
+                    console.log('Payment window error', data.error);
                 });
 
                 rp.addEventHandler(ReepayLib.Event.Cancel, function(data) {

@@ -92,8 +92,11 @@ class RemoveCard extends \Magento\Framework\App\Action\Action
         $this->_logger->addDebug(__METHOD__);
 
         $result = [];
+        $cardId = isset($params['cid']) && is_scalar($params['cid'])
+            ? trim((string)$params['cid'])
+            : '';
 
-        if (empty($params['cid'])) {
+        if (!preg_match('/^[A-Za-z0-9_-]+$/D', $cardId)) {
             $result['status'] = 'failure';
             $result['message'] = __('Empty credit card ID.');
             return $this->_resultJsonFactory->create()
@@ -106,18 +109,28 @@ class RemoveCard extends \Magento\Framework\App\Action\Action
         }
 
         if ($this->_customerSession->isLoggedIn()) {
-            $costomer_id = $this->_customerSession->getCustomer()->getId();
+            $customer = $this->_customerSession->getCustomer();
             $apiKey = $this->_reepayHelper->getApiKey($this->_storeManager->getStore()->getId());
+
+            if (!$this->_customerHelper->isPaymentCardOwnedByCustomer($apiKey, $customer, $cardId)) {
+                $result['status'] = 'failure';
+                $result['message'] = __('The selected saved card is not available for this account.');
+                return $this->_resultJsonFactory->create()->setHeader(
+                    'Cache-Control',
+                    'no-store, no-cache, must-revalidate, max-age=0',
+                    true
+                )->setData($result);
+            }
 
             $deleteResult = $this->_customerHelper->deletePaymentCardByCustomerId(
                 $apiKey,
-                $costomer_id,
-                $params['cid']
+                $customer->getId(),
+                $cardId
             );
 
             if ($deleteResult) {
                 $this->_logger->addDebug('Deleted saved payment card.', [
-                    'card_id' => $params['cid']
+                    'card_id' => $cardId
                 ]);
                 $result['status'] = 'success';
                 return $this->_resultJsonFactory->create()->setHeader(

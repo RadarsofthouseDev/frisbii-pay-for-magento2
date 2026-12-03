@@ -86,7 +86,7 @@ class ToolbarPlugin
                         'order_send_payment_link',
                         [
                             'label' => __('Send payment link'),
-                            'onclick' => "confirmSetLocation('{$message}', '{$url}')",
+                            'onclick' => "confirmSetLocation('{$message}', '{$url}', {data: {}})",
                             'class' => 'reepay-send-payment-link',
                             'id' => 'reepay-send-payment-link',
                             'title' => __('Send payment link email to customer')

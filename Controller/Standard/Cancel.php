@@ -135,13 +135,13 @@ class Cancel extends \Magento\Framework\App\Action\Action
         $isAjax = isset($params['_isAjax']) ? 1 : 0;
 
         $this->logger->addDebug(__METHOD__, [
-            'invoice' => $orderId,
+            'invoice' => substr($orderId, 0, 64),
             'is_ajax' => (bool)$isAjax,
         ]);
 
         if (!$this->paymentSessionValidator->isValid($orderId, $id)) {
             $this->logger->addError('Rejected unbound payment cancel callback.', [
-                'invoice' => $orderId,
+                'invoice' => substr($orderId, 0, 64),
             ]);
 
             return $this->rejectCallback($isAjax);

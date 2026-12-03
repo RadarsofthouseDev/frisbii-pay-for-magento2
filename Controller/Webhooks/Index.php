@@ -413,6 +413,10 @@ class Index extends \Magento\Framework\App\Action\Action
         $signature = isset($data['signature']) && is_scalar($data['signature'])
             ? (string)$data['signature']
             : '';
+        // Request values are shortened before they are logged
+        $logWebhookId = substr($webhookId, 0, 64);
+        $logEventType = substr($eventType, 0, 64);
+        $logTimestamp = substr($timestamp, 0, 64);
 
         if (
             trim($webhookId) === '' ||
@@ -440,8 +444,8 @@ class Index extends \Magento\Framework\App\Action\Action
             $timestampValue = (new \DateTimeImmutable($timestamp))->getTimestamp();
         } catch (\Exception $e) {
             $this->logger->addError('Rejected webhook with invalid timestamp format.', [
-                'webhook_id' => $webhookId,
-                'timestamp' => $timestamp,
+                'webhook_id' => $logWebhookId,
+                'timestamp' => $logTimestamp,
             ]);
 
             return [
@@ -457,8 +461,8 @@ class Index extends \Magento\Framework\App\Action\Action
             $timestampValue < $now - self::MAX_WEBHOOK_AGE - self::MAX_WEBHOOK_CLOCK_SKEW
         ) {
             $this->logger->addError('Rejected stale or future webhook.', [
-                'webhook_id' => $webhookId,
-                'timestamp' => $timestamp,
+                'webhook_id' => $logWebhookId,
+                'timestamp' => $logTimestamp,
                 'timestamp_epoch' => $timestampValue,
                 'server_time_epoch' => $now,
                 'age_seconds' => $now - $timestampValue,
@@ -477,7 +481,7 @@ class Index extends \Magento\Framework\App\Action\Action
         if ($secret === '') {
             $this->logger->addError(
                 'Webhook secret is not configured.',
-                array_merge(['webhook_id' => $webhookId, 'event_type' => $eventType], $this->webhookSecretResolution)
+                array_merge(['webhook_id' => $logWebhookId, 'event_type' => $logEventType], $this->webhookSecretResolution)
             );
 
             return [
@@ -492,8 +496,8 @@ class Index extends \Magento\Framework\App\Action\Action
             $this->logger->addError(
                 'Rejected webhook with invalid signature.',
                 array_merge([
-                    'webhook_id' => $webhookId,
-                    'event_type' => $eventType,
+                    'webhook_id' => $logWebhookId,
+                    'event_type' => $logEventType,
                 ], $this->webhookSecretResolution)
             );
 
@@ -538,7 +542,7 @@ class Index extends \Magento\Framework\App\Action\Action
         $secretField = (int)$apiKeyType === 1 ? 'webhook_secret' : 'webhook_secret_test';
         $secret = $this->reepayHelper->getWebhookSecret($storeId);
         $this->webhookSecretResolution = [
-            'invoice' => $invoice !== '' ? $invoice : null,
+            'invoice' => $invoice !== '' ? substr($invoice, 0, 64) : null,
             'order_found' => $orderFound,
             'store_id' => $storeId,
             'scope' => $storeId === null ? 'current_store_fallback' : 'order_store',
@@ -692,8 +696,11 @@ class Index extends \Magento\Framework\App\Action\Action
                 // Check the currency and the settled amount against the order.
                 // "<=" (not "==") on purpose: partial capture is supported, so a settle transaction
                 // may be lower than the order total.
-                // The charge amount is not checked: it may include the surcharge fee.
-                $orderTotalMinor = (int) round($order->getGrandTotal() * 100);
+                // The limit includes the surcharge fee, which may not be added to the order yet.
+                $orderTotalMinor = max(
+                    (int) round($order->getGrandTotal() * 100),
+                    $this->getExpectedAmounts($order, $chargeRes)['with_fee']
+                );
                 $chargeCurrency = $chargeRes['currency'] ?? null;
                 $settleAmount = $reepayTransactionData['amount'] ?? null;
                 if (
@@ -733,6 +740,18 @@ class Index extends \Magento\Framework\App\Action\Action
                 ) {
                     $_invoiceType = 'auto_capture';
                     $_createInvoice = true;
+                }
+
+                // Auto capture without a prior authorization must settle the full amount.
+                if (
+                    $_invoiceType === 'auto_capture' &&
+                    $authorizationTxnId === null &&
+                    !$this->isAcceptedAmount($order, $chargeRes, $settleAmount)
+                ) {
+                    return [
+                        'status' => 500,
+                        'message' => 'Amount mismatch for order #' . $order_id,
+                    ];
                 }
 
                 if (
@@ -1118,6 +1137,23 @@ class Index extends \Magento\Framework\App\Action\Action
                     'message' => 'Currency mismatch for order #' . $order_id,
                 ];
             }
+            // Check the charge amount before saving. "amount" is used when there is no authorized amount.
+            $chargeAmount = !empty($chargeRes['authorized_amount'])
+                ? $chargeRes['authorized_amount']
+                : ($chargeRes['amount'] ?? null);
+            // The amount from Frisbii includes the surcharge fee.
+            $expectedAmount = $this->getExpectedAmounts($order, $chargeRes)['with_fee'];
+            if ($chargeAmount === null || (int)$chargeAmount !== $expectedAmount) {
+                $this->logger->addError('authorize webhook : amount mismatch for order #' . $order_id, [
+                    'amount' => $chargeAmount,
+                    'expected' => $expectedAmount,
+                ]);
+
+                return [
+                    'status' => 500,
+                    'message' => 'Amount mismatch for order #' . $order_id,
+                ];
+            }
 
             $updatePaymentMethod = $this->reepayHelper->getConfig('update_order_payment_method', $order->getStoreId());
             if ($updatePaymentMethod && $order->getPayment() && $order->getPayment()->getMethod() == 'reepay_payment') {
@@ -1190,6 +1226,56 @@ class Index extends \Magento\Framework\App\Action\Action
                 'message' => 'webhook authorize error : ' . $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Get the amounts, in minor units, that a charge of this order may have.
+     *
+     * The surcharge fee may or may not be part of the amount from Frisbii, and may or may not
+     * have been added to the order yet.
+     *
+     * @param \Magento\Sales\Model\Order $order
+     * @param array $chargeRes
+     * @return array ['without_fee' => int, 'with_fee' => int, 'has_fee' => bool]
+     */
+    private function getExpectedAmounts($order, $chargeRes)
+    {
+        $chargeFee = (int)($chargeRes['source']['surcharge_fee'] ?? 0);
+        $orderFee = (float)$order->getReepaySurchargeFee();
+        $withoutFee = (int)round(($order->getGrandTotal() - $orderFee) * 100);
+
+        return [
+            'without_fee' => $withoutFee,
+            'with_fee' => $withoutFee + $chargeFee,
+            'has_fee' => $chargeFee > 0 || $orderFee > 0,
+        ];
+    }
+
+    /**
+     * Check a full settle amount against the order.
+     *
+     * A mismatch is rejected for an order without surcharge fee. With a surcharge fee it is only logged.
+     *
+     * @param \Magento\Sales\Model\Order $order
+     * @param array $chargeRes
+     * @param int|null $amount Amount in minor units
+     * @return bool
+     */
+    private function isAcceptedAmount($order, $chargeRes, $amount)
+    {
+        $expected = $this->getExpectedAmounts($order, $chargeRes);
+        if ($amount !== null && in_array((int)$amount, [$expected['without_fee'], $expected['with_fee']], true)) {
+            return true;
+        }
+
+        $this->logger->addError('webhook : amount mismatch for order #' . $order->getIncrementId(), [
+            'amount' => $amount,
+            'expected_without_fee' => $expected['without_fee'],
+            'expected_with_fee' => $expected['with_fee'],
+            'rejected' => !$expected['has_fee'],
+        ]);
+
+        return $expected['has_fee'];
     }
 
     /**

@@ -56,47 +56,6 @@ class Customer extends AbstractHelper
     }
 
     /**
-     * Get customer by email.
-     *
-     * @param string $apiKey
-     * @param string $email
-     * @return false|string
-     */
-    public function search($apiKey, $email)
-    {
-        $log = ['param' => ['email' => $email]];
-        if (empty($email)) {
-            $log['input_error'] = 'empty email.';
-            $this->logger->addInfo(__METHOD__, $log, true);
-            return false;
-        }
-        $param = [
-            'size' => 10,
-            'range' => 'created',
-            'from' => '1970-01-01',
-            'email' => "$email",
-        ];
-        try {
-            $response = $this->client->get($apiKey, 'list/' . self::ENDPOINT, $param);
-            $log['response'] = $response;
-            $this->logger->addInfo(__METHOD__, $log, true);
-            if ($this->client->success() && array_key_exists('count', $response) && (int)$response['count'] > 0) {
-                foreach ($response['content'] as $index => $item) {
-                    if (!array_key_exists('deleted', $item) || empty($item['deleted'])) {
-                        return $item['handle'];
-                    }
-                }
-            }
-        } catch (\Exception $e) {
-            $log['exception_error'] = $e->getMessage();
-            $log['http_errors'] = $this->client->getHttpError();
-            $log['response_errors'] = $this->client->getErrors();
-            $this->logger->addInfo(__METHOD__, $log, true);
-        }
-        return false;
-    }
-
-    /**
      * Get Payment Cards
      *
      * @param string $apiKey
@@ -172,6 +131,59 @@ class Customer extends AbstractHelper
             return true;
         } catch (\Exception $e) {
             $this->logger->addError("Error : linkMagentoCustomer : " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Check whether the payment API confirms that a customer does not exist or is deleted.
+     *
+     * Returns false when this cannot be confirmed, e.g. on a timeout or an authentication error.
+     *
+     * @param string $apiKey
+     * @param string $handle
+     * @return bool
+     */
+    public function isCustomerMissing($apiKey, $handle)
+    {
+        $log = ['param' => ['handle' => $handle]];
+        try {
+            $response = $this->client->get($apiKey, self::ENDPOINT . '/' . rawurlencode($handle));
+        } catch (\Exception $e) {
+            $this->logger->addError("Error : isCustomerMissing : " . $e->getMessage());
+            return false;
+        }
+        if ($this->client->success()) {
+            return !empty($response['deleted']);
+        }
+        $log['http_errors'] = $this->client->getHttpError();
+        $log['response_errors'] = $this->client->getErrors();
+        $this->logger->addError(__METHOD__, $log, true);
+
+        // Error code 9: customer not found
+        $errors = $this->client->getErrors();
+        return isset($errors['code']) && (string)$errors['code'] === '9';
+    }
+
+    /**
+     * Remove the link between a Magento customer and a Frisbii customer handle.
+     *
+     * @param int|string $magentoCustomerId
+     * @param string $handle
+     * @return bool
+     */
+    public function unlinkMagentoCustomer($magentoCustomerId, $handle)
+    {
+        try {
+            $reepayCustomer = $this->customerRepository->getByMagentoCustomerId($magentoCustomerId);
+            if ((string)$reepayCustomer->getHandle() !== (string)$handle) {
+                return false;
+            }
+            $this->customerRepository->delete($reepayCustomer);
+            $this->logger->addInfo(__METHOD__, ['param' => ['handle' => $handle]], true);
+            return true;
+        } catch (\Exception $e) {
+            $this->logger->addError("Error : unlinkMagentoCustomer : " . $e->getMessage());
             return false;
         }
     }
@@ -255,7 +267,15 @@ class Customer extends AbstractHelper
     public function deletePaymentCard($apiKey, $handle, $cardId)
     {
         $log = ['param' => ['handle' => $handle, 'cardId' => $cardId]];
-        $response = $this->client->delete($apiKey, self::ENDPOINT . "/{$handle}/payment_method/{$cardId}");
+        if (empty($handle) || !Invoice::isValidIdentifier($cardId)) {
+            $log['input_error'] = 'empty handle or invalid card id.';
+            $this->logger->addError(__METHOD__, $log, true);
+            return false;
+        }
+        $response = $this->client->delete(
+            $apiKey,
+            self::ENDPOINT . '/' . rawurlencode($handle) . '/payment_method/' . $cardId
+        );
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

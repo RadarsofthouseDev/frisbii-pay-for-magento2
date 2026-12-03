@@ -167,16 +167,6 @@ class Redirect extends \Magento\Framework\View\Element\Template
     }
 
     /**
-     * Get payment error callback url
-     *
-     * @return string
-     */
-    public function getErrorUrl()
-    {
-        return $this->urlInterface->getUrl('reepay/standard/error');
-    }
-
-    /**
      * Get payment cancel callback url
      *
      * @return string

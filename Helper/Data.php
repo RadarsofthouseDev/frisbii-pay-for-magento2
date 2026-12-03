@@ -262,17 +262,16 @@ class Data extends AbstractHelper
     /**
      * Decrypt a Magento encrypted configuration value while retaining support for plaintext legacy values.
      *
+     * Returns an empty string when an encrypted value cannot be decrypted.
+     *
      * @param mixed $value
      * @return string
      */
     private function decryptConfigValue($value)
     {
         $value = trim((string)$value);
-        if ($value !== '' && preg_match('/^\d+:\d+:/', $value)) {
-            $decryptedValue = $this->_encryptor->decrypt($value);
-            if ($decryptedValue !== '') {
-                return trim($decryptedValue);
-            }
+        if (preg_match('/^\d+:\d+:/', $value)) {
+            return trim((string)$this->_encryptor->decrypt($value));
         }
 
         return $value;

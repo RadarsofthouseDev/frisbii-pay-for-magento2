@@ -170,7 +170,7 @@ class Session extends AbstractHelper
      */
     public function delete($apiKey, $id)
     {
-        $log = ['param' => ['id' => $id]];
+        $log = ['param' => ['session_id' => $id]];
         $response = $this->client->delete($apiKey, self::ENDPOINT . "/{$id}");
         if ($this->client->success()) {
             $log['response'] = $response;

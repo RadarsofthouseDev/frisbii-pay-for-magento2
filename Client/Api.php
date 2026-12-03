@@ -231,6 +231,11 @@ class Api
     {
         $url = static::BASE_URI . $endpoint;
         $response = $this->prepareStateForRequest($verb, $endpoint, $url, $timeout);
+        if (!$this->isSafeEndpoint($endpoint)) {
+            $this->httpError = 'Request not sent: invalid API endpoint.';
+
+            return false;
+        }
         $responseContent = null;
         $options = [
             RequestOptions::AUTH => [$this->privateKey, 'password'],
@@ -277,6 +282,22 @@ class Api
         $formattedResponse = $this->formatResponse($response);
 
         return $formattedResponse;
+    }
+
+    /**
+     * Check the format of an API endpoint path. Query parameters must be passed as $args.
+     *
+     * @param string $endpoint
+     * @return bool
+     */
+    private function isSafeEndpoint($endpoint)
+    {
+        if (preg_match('/[?#\\\\\x00-\x1F\x7F]/', $endpoint)) {
+            return false;
+        }
+        $segments = preg_split('#[/\\\\]#', rawurldecode($endpoint));
+
+        return !array_intersect($segments, ['.', '..']);
     }
 
     /**

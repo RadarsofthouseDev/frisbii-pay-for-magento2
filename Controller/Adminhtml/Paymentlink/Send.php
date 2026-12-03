@@ -2,8 +2,9 @@
 
 namespace Radarsofthouse\Reepay\Controller\Adminhtml\Paymentlink;
 
-class Send extends \Magento\Backend\App\Action
+class Send extends \Magento\Backend\App\Action implements \Magento\Framework\App\Action\HttpPostActionInterface
 {
+    public const ADMIN_RESOURCE = 'Magento_Sales::actions_edit';
 
     /**
      * @var \Magento\Framework\Controller\ResultFactory
@@ -97,6 +98,12 @@ class Send extends \Magento\Backend\App\Action
         $order = $this->orderRepository->get($order_id);
 
         $this->logger->addDebug(__METHOD__, [$order->getIncrementId()]);
+
+        $paymentMethod = $order->getPayment()->getMethodInstance()->getCode();
+        if (!$this->helperData->isReepayPaymentMethod($paymentMethod)) {
+            $this->messageManager->addError(__('This order does not use a Frisbii payment method.'));
+            return $this->resultFactory->create(\Magento\Framework\Controller\ResultFactory::TYPE_REDIRECT)->setPath('sales/order/view', ['order_id' => $order_id]);
+        }
 
         try {
             $sessionId = $this->reepayPayment->createReepaySession($order);

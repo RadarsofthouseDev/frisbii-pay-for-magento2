@@ -114,14 +114,13 @@ class Payment extends AbstractHelper
     public function createReepaySession($order, $reepayCreditCard = null)
     {
         $apiKey = $this->_reepayHelper->getApiKey($order->getStoreId());
-        $customerEmail = $order->getCustomerEmail();
+        // Use only the stored link of a logged-in customer.
+        // A customer is never matched by email address.
+        $customerHandle = false;
+        $linkedHandle = null;
         if ($order->getCustomerId()) {
-            // Logged-in customer: use only the stored link to the Frisbii customer.
-            // The customer is not matched by email address.
             $linkedHandle = $this->_reepayCustomerHelper->getLinkedHandle($order->getCustomerId());
             $customerHandle = $linkedHandle !== null ? $linkedHandle : false;
-        } else {
-            $customerHandle = $this->_reepayCustomerHelper->search($apiKey, $customerEmail);
         }
         if ($reepayCreditCard !== null) {
             // Saved card: use a card of the Frisbii customer linked to this logged-in customer
@@ -235,6 +234,11 @@ class Payment extends AbstractHelper
             $this->_reepayHelper->updateAgeVerificationRequiredToOrderPayment($order->getPayment(), $ageVerification);
         }
 
+        // The customer of an existing charge cannot be changed, so reuse the one of this order.
+        if ($customerHandle === false) {
+            $customerHandle = $this->getChargeCustomerHandle($apiKey, $order);
+        }
+
         $res = false;
         if ($customerHandle !== false) {
             $res = $this->_reepaySessionHelper->chargeCreateWithExistCustomer(
@@ -246,6 +250,25 @@ class Payment extends AbstractHelper
                 $options
             );
         } else {
+            $res = $this->_reepaySessionHelper->chargeCreateWithNewCustomer(
+                $apiKey,
+                $customer,
+                $orderData,
+                $paymentMethods,
+                $settle,
+                $options
+            );
+        }
+
+        // The linked customer no longer exists: remove the link and retry with a new customer.
+        // The new customer is linked after a successful payment.
+        if (
+            !isset($res['id'])
+            && $linkedHandle !== null
+            && $reepayCreditCard === null
+            && $this->_reepayCustomerHelper->isCustomerMissing($apiKey, $linkedHandle)
+        ) {
+            $this->_reepayCustomerHelper->unlinkMagentoCustomer($order->getCustomerId(), $linkedHandle);
             $res = $this->_reepaySessionHelper->chargeCreateWithNewCustomer(
                 $apiKey,
                 $customer,
@@ -275,6 +298,24 @@ class Payment extends AbstractHelper
                 __('Cannot create Frisbii session.')
             );
         }
+    }
+
+    /**
+     * Get the customer handle of the existing charge of this order.
+     *
+     * @param string $apiKey
+     * @param \Magento\Sales\Model\Order $order
+     * @return string|false
+     */
+    private function getChargeCustomerHandle($apiKey, $order)
+    {
+        try {
+            $charge = $this->_reepayChargeHelper->get($apiKey, $order->getIncrementId());
+        } catch (\Exception $e) {
+            return false;
+        }
+
+        return !empty($charge['customer']) && is_string($charge['customer']) ? $charge['customer'] : false;
     }
 
     /**
